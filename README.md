@@ -457,7 +457,7 @@ server {
 | `unit_name_row` | 独立单位名称行（1 起）。`0` 表示没有独立行，改为从标题行提取单位名（默认 0，面向手工做表） |
 | `header_start_row` | 表头起始行（1 起，默认 2） |
 | `header_row_count` | 表头占用的行数，支持多级合并表头（默认 3，如「本月扣款 → 养老/失业/工伤/医疗 → 个人%/单位%」三级表头） |
-| `summary_row_marker` | 合计行的首列标记（忽略所有空格，默认「合计」，故「合计」「合 计」都能识别） |
+| `summary_row_marker` | 合计行的首列标记（忽略所有空格，默认「合计」，故「合计」「合 计」都能识别）。自动兼容同义写法「总计」「汇总」；精确匹配未命中时退回包含匹配（支持「合计（元）」「本月总计」等带前后缀写法），且只扫表头之后的行。支持字符串或数组配置 |
 | `columns` | 列定义。键是程序内部使用的**列 ID**（共 18 个：`transfer_total`、`deduction_total`、`tax_and_fee`、`cost_total`、`gross_total`、`unit_social_total`、`base_salary`、`overtime_pay`、`post_subsidy`、`meal_subsidy`、`travel_allowance` 等，也是校验公式引用的名字）；`keywords` 为表头匹配关键词（子串匹配，按数组顺序优先）；`label` 为界面显示名。**表中缺失的列在公式中按 0 参与计算** |
 | `extra_summary_rows` | 合计行之后的额外汇总行（共 5 个：`overpayment_offset`、`party_a_transfer`、`management_fee`、`tax_fee`、`outsourcing_transfer_total`）。按首列关键词识别。默认按与主表相同的列位置提取数值；若配置了 `"value_mode": "row_label_value"`，则标签在 A 列匹配，金额取该行右侧第一个非空数值格（不按列索引） |
 | `unit_name_patterns` | 从独立单位名称行提取单位名的正则（取 group 1） |

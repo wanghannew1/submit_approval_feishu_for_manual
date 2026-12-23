@@ -497,6 +497,49 @@ def _extract_year_month(text, current_year=None):
     return ""
 
 
+_SUMMARY_MARKER_SYNONYMS = ("合计", "总计", "汇总")
+
+
+def _summary_marker_candidates(cfg_value):
+    """合计行标记候选列表：兼容 str/list 配置，并补充常见同义写法（总计/汇总）。
+
+    配置里的 summary_row_marker 保持首位（用户显式指定优先），
+    同义词只作兜底，保证「总计」「汇总」等其他常见表尾写法也能识别。
+    """
+    if isinstance(cfg_value, (list, tuple)):
+        base = [re.sub(r"\s+", "", str(m)) for m in cfg_value]
+    else:
+        base = [re.sub(r"\s+", "", str(cfg_value or ""))]
+    candidates = []
+    for m in base:
+        if m and m not in candidates:
+            candidates.append(m)
+    for syn in _SUMMARY_MARKER_SYNONYMS:
+        if syn not in candidates:
+            candidates.append(syn)
+    return candidates
+
+
+def _match_summary_label(cell_value, candidates, exact_only=False):
+    """判断单元格文本是否为合计行标签。
+
+    先精确相等（最可靠）；exact_only=False 时再退回包含匹配（双向），
+    兼容「合计（元）」「本月总计」等带前后缀的写法。
+    """
+    if cell_value is None:
+        return False
+    # 去掉全部空白，容忍 "合 计" / " 合计 " 等写法
+    text = re.sub(r"\s+", "", str(cell_value))
+    if not text:
+        return False
+    for m in candidates:
+        if text == m:
+            return True
+    if exact_only:
+        return False
+    return any(m and (m in text or text in m) for m in candidates)
+
+
 def parse_excel(file_bytes, filename, sheet_name=None):
     """
     Extract payroll data from Excel bytes.
@@ -611,17 +654,24 @@ def parse_excel(file_bytes, filename, sheet_name=None):
     year_month = year_month_from_title or year_month_from_filename
 
     summary_marker = excel_cfg.get("summary_row_marker", default_excel["summary_row_marker"])
-    # Strip ALL whitespace (incl. internal) to tolerate variants like "合 计" / " 合计 "
-    marker_normalized = re.sub(r"\s+", "", summary_marker)
+    # 合计行识别：配置标记 + 常见同义写法（总计/汇总）。
+    # 两轮扫描——先精确相等（最可靠），全部未命中再退回包含匹配；
+    # 且只扫表头之后的行，避免标题/单位行里偶发的同字样误命中。
+    marker_candidates = _summary_marker_candidates(summary_marker)
+    header_end_probe = header_start_idx + header_row_count
     summary_row = None
     summary_row_idx = -1
-    for ridx, row in enumerate(rows):
-        if row and row[0] is not None:
-            first_cell = re.sub(r"\s+", "", str(row[0]))
-            if first_cell == marker_normalized:
+    for exact_only in (True, False):
+        for ridx in range(header_end_probe, len(rows)):
+            row = rows[ridx]
+            if row and row[0] is not None and _match_summary_label(
+                row[0], marker_candidates, exact_only
+            ):
                 summary_row = row
                 summary_row_idx = ridx
                 break
+        if summary_row is not None:
+            break
 
     if summary_row is None:
         fallback = {
@@ -920,19 +970,19 @@ def split_workbook_sheets(file_bytes, filename):
     is_xls = name_lower.endswith(".xls") and not name_lower.endswith(".xlsx")
     stem = re.sub(r"\.(xlsx|xls)$", "", filename, flags=re.IGNORECASE) or filename
 
-    # 工资表特征：首列出现配置的合计行标记（与 parse_excel 同样的归一化规则）。
+    # 工资表特征：首列出现配置的合计行标记（与 parse_excel 同样的匹配规则，
+    # 含「总计/汇总」等同义写法与包含匹配兜底）。
     # 多 sheet 拆分时只拆「像工资表」的 sheet，避免把说明页/汇总页当数据表拆出去。
     excel_cfg = CONFIG.get("excel", DEFAULT_CONFIG["excel"])
-    marker = re.sub(
-        r"\s+", "",
-        str(excel_cfg.get("summary_row_marker", DEFAULT_CONFIG["excel"]["summary_row_marker"])),
+    marker_candidates = _summary_marker_candidates(
+        excel_cfg.get("summary_row_marker", DEFAULT_CONFIG["excel"]["summary_row_marker"])
     )
 
     def _is_payroll_sheet(first_col_values):
         for v in first_col_values:
             if v is None:
                 continue
-            if re.sub(r"\s+", "", str(v)) == marker:
+            if _match_summary_label(v, marker_candidates):
                 return True
         return False
 
